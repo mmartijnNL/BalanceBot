@@ -54,7 +54,7 @@ float getAngle() {
         imu.getAccZ()
     ) * 180.0f / PI;
 
-    // Complementary filter
+    // Calculate the angle.
     float angle = gyroAngle;
 
 
