@@ -38,32 +38,33 @@ void setup() {
 
 // Returns an angle in degrees around an axis.
 float getAngle() {
+    static float gyroAngle = 0.0f;
+    static unsigned long lastMicros = micros();
     static bool initialized = false;
-    static unsigned long lastMicros = 0;
-    static float angle = 0.0f;
 
     const unsigned long nowMicros = micros();
-    if (!initialized) {
-        initialized = true;
-        // Capture startup orientation as the zero reference.
-        lastMicros = nowMicros;
-        return angle;
-    }
-
-    // Gyro output is in deg/s, so integrate over elapsed seconds.
-    const float dt = (nowMicros - lastMicros) * 1.0e-6f;
+    float dt = (nowMicros - lastMicros) * 1.0e-6f;
     lastMicros = nowMicros;
 
+    if (!initialized) {
+        angle = atan2(
+            imu.getAccY(),
+            imu.getAccZ()
+        ) * 180.0f / PI;
+        initialized = true;
+    }
 
-    // This gives the right output, but it drifts
-    //angle += imu.getGyroX() * dt;
+    // Gyro angle is flawed because it drifts over time. But it is good for short term changes.
+    gyroAngle += imu.getGyroX() * dt;
 
-    // This does not drift, but the output is not correct. It ranges from 0 to 64ish. Forward and backward both give the same output of about 45.
-    angle = std::atan2(imu.getAccY(), imu.getAccZ()) * 180.0f / PI;
+    // Accelerometer angle is flawed because it does not use normal degrees but rather a range from 0 to 64 which is positive forward and backward, so you cant differentiate.
+    float accAngle = atan2(
+        imu.getAccY(),
+        imu.getAccZ()
+    ) * 180.0f / PI;
 
-    // Keep output around zero for easier balancing logic.
-    while (angle >= 180.0f) angle -= 360.0f;
-    while (angle < -180.0f) angle += 360.0f;
+    // Complementary filter
+    float angle = ????????
 
     return angle;
 }
@@ -76,15 +77,18 @@ void loop() {
     // Angle is the important value. It should be an angle around an axis.
     float angle = getAngle();
 
+    static float accXRate = 0.0f;
+    accXRate += imu.getGyroX();
+    static float accYRate = 0.0f;
+    accYRate += imu.getGyroY();
+    static float accZRate = 0.0f;
+    accZRate += imu.getGyroZ();
+
     // Do not change that we print all this.
-    const unsigned long nowMs = millis();
+   const unsigned long nowMs = millis();
     if ((nowMs - lastTelemetryMs) >= kTelemetryPeriodMs) {
         Serial.print("a:");
         Serial.print(angle);
-        Serial.print(",acax:");
-        Serial.print(imu.getAccAngleX());   // 1
-        Serial.print(",acay:");
-        Serial.print(imu.getAccAngleY());   // 2
         Serial.print(",ax:");
         Serial.print(imu.getAngleX());      // 3
         Serial.print(",ay:");
@@ -93,24 +97,23 @@ void loop() {
         Serial.print(imu.getAngleZ());
         Serial.print(",acx:");
         Serial.print(imu.getAccX());
-        Serial.print(",acxo:");
-        Serial.print(imu.getAccXoffset());
         Serial.print(",acy:");
         Serial.print(imu.getAccY());
-        Serial.print(",acyo:");
-        Serial.print(imu.getAccYoffset());
         Serial.print(",acz:");
         Serial.print(imu.getAccZ());
-        Serial.print(",aczo:");
-        Serial.print(imu.getAccZoffset());
         Serial.print(",gx");
         Serial.print(imu.getGyroX());
         Serial.print(",gy");
         Serial.print(imu.getGyroY());
         Serial.print(",gz");
         Serial.print(imu.getGyroZ());
-        Serial.print(",t");
-        Serial.print(imu.getTemp());
+        Serial.print(",rx");
+        Serial.print(accXRate);
+        Serial.print(",ry");
+        Serial.print(accYRate);
+        Serial.print(",rz");
+        Serial.print(accZRate);
+
    
         Serial.print("\n");  
         lastTelemetryMs = nowMs;
