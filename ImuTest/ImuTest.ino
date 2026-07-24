@@ -40,19 +40,9 @@ void setup() {
 float getAngle() {
     static float gyroAngle = 0.0f;
     static unsigned long lastMicros = micros();
-    static bool initialized = false;
-
     const unsigned long nowMicros = micros();
     float dt = (nowMicros - lastMicros) * 1.0e-6f;
     lastMicros = nowMicros;
-
-    if (!initialized) {
-        angle = atan2(
-            imu.getAccY(),
-            imu.getAccZ()
-        ) * 180.0f / PI;
-        initialized = true;
-    }
 
     // Gyro angle is flawed because it drifts over time. But it is good for short term changes.
     gyroAngle += imu.getGyroX() * dt;
