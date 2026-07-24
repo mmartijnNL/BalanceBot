@@ -11,7 +11,7 @@
 namespace {
 
 // PID tuning values
-constexpr float kP = 9.0f;  // Proportional: stiffness, how hard the bot fights tilt
+constexpr float kP = 0.2f;  // Proportional: stiffness, how hard the bot fights tilt
 constexpr float kI = 0.0f;  // Integral: corrects steady-state lean / drift
 constexpr float kD = 0.02f;  // Derivative: damping, reduces oscillation
 
@@ -46,7 +46,6 @@ BLDCDriver3PWM leftDriver = BLDCDriver3PWM(23, 18, 5, 17);
 BLDCMotor rightMotor = BLDCMotor(7);    // 7 pole pairs
 BLDCDriver3PWM rightDriver = BLDCDriver3PWM(25, 26, 27, 14);
 
-float startAngle = 0.0f;
 float errorAngleIntegral = 0.0f;
 float lastErrorAngle = 0.0f;
 unsigned long lastTelemetryMs = 0UL;
@@ -58,27 +57,52 @@ float clampAbs(float value, float limit) {
     return value;
 }
 
-// Returns an angle in degrees around an axis.
-float getAngle() {
-    static bool initialized = false;
-    static unsigned long lastMicros = 0;
-    static float angle = 0.0f;
+static float nearestEquivalentAngle(float referenceDeg, float candidateDeg) {
+    float best = candidateDeg;
+    float bestErr = fabsf(referenceDeg - candidateDeg);
 
-    const unsigned long nowMicros = micros();
-    if (!initialized) {
-        initialized = true;
-        lastMicros = nowMicros;
-        return angle;
+    const float cands[5] = {
+        candidateDeg + 180.0f,
+        candidateDeg - 180.0f,
+        -candidateDeg,
+        -candidateDeg + 180.0f,
+        -candidateDeg - 180.0f,
+    };
+
+    for (float c : cands) {
+        const float err = fabsf(referenceDeg - c);
+        if (err < bestErr) {
+            bestErr = err;
+            best = c;
+        }
     }
+    return best;
+}
 
-    // Gyro output is in deg/s, so integrate over elapsed seconds.
-    const float dt = (nowMicros - lastMicros) * 1.0e-6f;
+// Returns an angle in degrees. Up = 0, Forward = +90, Backward = -90, Down = weirdness but who cares???.
+float getAngle() {
+    static constexpr float kComplementaryAlpha = 0.98f;
+    static float gyroAngle = 0.0f;
+    static float fusedAngle = 0.0f;
+    static unsigned long lastMicros = micros();
+    const unsigned long nowMicros = micros();
+    float dt = (nowMicros - lastMicros) * 1.0e-6f;
     lastMicros = nowMicros;
-    angle += imu.getGyroX() * dt;
 
-    // Keep a single-turn representation.
-    while (angle >= 360.0f) angle -= 360.0f;
-    while (angle < 0.0f) angle += 360.0f;
+    // Gyro angle (drifts)
+    const float gyroRate = imu.getGyroX();
+
+    // Acc angle (no drift, but weird)
+    const float accAngleRaw = atan2f(imu.getAccY(), imu.getAccZ()) * 180.0f / PI;
+    // Magically fix acc angle weirdness (mostly)
+    const float gyroPredictedAngle = fusedAngle + gyroRate * dt;
+    float accAngle = nearestEquivalentAngle(gyroPredictedAngle, accAngleRaw);
+
+    // Use regular complementary filter for non drifting stable angle.
+    fusedAngle = kComplementaryAlpha * gyroPredictedAngle
+              + (1.0f - kComplementaryAlpha) * accAngle;
+    // The result is still a little weird, but if we multiply by 2 it becomes almost pefect. Except for upside down for some reason. But we don't care about that.  
+    float angle = fusedAngle * 2.0f;
 
     return angle;
 }
@@ -207,11 +231,6 @@ void setup() {
     leftMotor.initFOC();
     rightMotor.initFOC();
 
-    // Init starting angle.
-    startAngle = getAngle();
-    Serial.print("StartAngle:");
-    Serial.println(startAngle);
-
     // Init loop timing
     const unsigned long nowMs = millis();
     lastTelemetryMs = nowMs;
@@ -242,7 +261,7 @@ void loop() {
         kEnableRcReceiver = true;
     }
 
-    const float targetAngle = startAngle + ((kEnableRcReceiver ? rcThrottle : 0.0f) * kRcThrottleAngleGain);
+    const float targetAngle = (kEnableRcReceiver ? rcThrottle : 0.0f) * kRcThrottleAngleGain;
     const float errorAngle = angle - targetAngle;
 
     // Integral: accumulate error over time
@@ -260,8 +279,8 @@ void loop() {
     float leftTorque = balanceTorqueTarget - steerTorque;
     float rightTorque = balanceTorqueTarget + steerTorque;
 
-    // leftMotor.move(kLeftMotorDirection * leftTorque);
-    // rightMotor.move(kRightMotorDirection * rightTorque);
+    leftMotor.move(kLeftMotorDirection * leftTorque);
+    rightMotor.move(kRightMotorDirection * rightTorque);
 
     emitTelemetry(
         nowMs,
