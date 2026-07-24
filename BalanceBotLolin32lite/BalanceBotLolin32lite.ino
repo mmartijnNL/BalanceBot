@@ -11,9 +11,9 @@
 namespace {
 
 // PID tuning values
-constexpr float kP = 0.2f;  // Proportional: stiffness, how hard the bot fights tilt
+constexpr float kP = 0.08f;  // Proportional: stiffness, how hard the bot fights tilt
 constexpr float kI = 0.0f;  // Integral: corrects steady-state lean / drift
-constexpr float kD = 0.02f;  // Derivative: damping, reduces oscillation
+constexpr float kD = 0.000002f;  // Derivative: damping, reduces oscillation
 
 constexpr float kWheelVelocityDampingGain = 0.06f;
 
@@ -245,6 +245,7 @@ void loop() {
 
     imu.update();
 
+    // Angle in degrees
     const float angle = getAngle();
 
     const unsigned long nowMs = millis();
