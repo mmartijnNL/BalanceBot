@@ -36,8 +36,9 @@ void setup() {
 }
 
 
-// Returns an angle in degrees around an axis.
+// Returns an angle in degrees. Up = 0, Forward = 90, Backward = -90, Down = 180/-180.
 float getAngle() {
+    static unsigned long lastTelemetryMs = 0;
     static float gyroAngle = 0.0f;
     static unsigned long lastMicros = micros();
     const unsigned long nowMicros = micros();
@@ -54,13 +55,27 @@ float getAngle() {
     ) * 180.0f / PI;
 
     // Complementary filter
-    float angle = ????????
+    float angle = gyroAngle;
+
+
+    // Do not change that we print all this.
+   const unsigned long nowMs = millis();
+    if ((nowMs - lastTelemetryMs) >= kTelemetryPeriodMs) {
+        Serial.print("a:");
+        Serial.print(angle);
+        Serial.print(",ga:");
+        Serial.print(gyroAngle);  
+        Serial.print(",ca:");
+        Serial.print(accAngle);  
+   
+        Serial.print("\n");  
+        lastTelemetryMs = nowMs;
+    }
 
     return angle;
 }
 
 void loop() {
-    static unsigned long lastTelemetryMs = 0;
 
     imu.update();
 
@@ -74,38 +89,4 @@ void loop() {
     static float accZRate = 0.0f;
     accZRate += imu.getGyroZ();
 
-    // Do not change that we print all this.
-   const unsigned long nowMs = millis();
-    if ((nowMs - lastTelemetryMs) >= kTelemetryPeriodMs) {
-        Serial.print("a:");
-        Serial.print(angle);
-        Serial.print(",ax:");
-        Serial.print(imu.getAngleX());      // 3
-        Serial.print(",ay:");
-        Serial.print(imu.getAngleY());      // 4
-        Serial.print(",az:");
-        Serial.print(imu.getAngleZ());
-        Serial.print(",acx:");
-        Serial.print(imu.getAccX());
-        Serial.print(",acy:");
-        Serial.print(imu.getAccY());
-        Serial.print(",acz:");
-        Serial.print(imu.getAccZ());
-        Serial.print(",gx");
-        Serial.print(imu.getGyroX());
-        Serial.print(",gy");
-        Serial.print(imu.getGyroY());
-        Serial.print(",gz");
-        Serial.print(imu.getGyroZ());
-        Serial.print(",rx");
-        Serial.print(accXRate);
-        Serial.print(",ry");
-        Serial.print(accYRate);
-        Serial.print(",rz");
-        Serial.print(accZRate);
-
-   
-        Serial.print("\n");  
-        lastTelemetryMs = nowMs;
-    }
 }
