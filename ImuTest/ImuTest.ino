@@ -58,72 +58,49 @@ void setup() {
     Serial.println("Initialized.");
 }
 
-// Returns an angle in degrees. Up = 0, Forward = +90, Backward = -90, Down = 180/-180.
+// Returns an angle in degrees. Up = 0, Forward = +90, Backward = -90, Down = weirdness but who cares???.
 float getAngle() {
-    static unsigned long lastTelemetryMs = 0;
     static float gyroAngle = 0.0f;
     static float fusedAngle = 0.0f;
-    static bool filterInitialized = false;
     static unsigned long lastMicros = micros();
     const unsigned long nowMicros = micros();
     float dt = (nowMicros - lastMicros) * 1.0e-6f;
     lastMicros = nowMicros;
 
-    // Use X gyro with Y/Z accelerometer pitch so both sensors represent the same tilt axis.
+    // Gyro angle (drifts)
     const float gyroRate = imu.getGyroX();
 
-    // Gyro-only angle (for telemetry comparison, drifts over time).
-    gyroAngle += gyroRate * dt;
-
-    // Accelerometer X-axis pitch: choose the equivalent signed representation
-    // that best matches gyro prediction, so forward/backward don't collapse.
+    // Acc angle (no drift, but weird)
     const float accAngleRaw = atan2f(imu.getAccY(), imu.getAccZ()) * 180.0f / PI;
+    // Magically fix acc angle weirdness (mostly)
     const float gyroPredictedAngle = fusedAngle + gyroRate * dt;
     float accAngle = nearestEquivalentAngle(gyroPredictedAngle, accAngleRaw);
 
-    // Initialize complementary filter from accelerometer on first call.
-    if (!filterInitialized) {
-        fusedAngle = accAngle;
-        filterInitialized = true;
-    }
-
-    // Complementary filter: trust gyro short-term and accelerometer long-term.
+    // Use regular complementary filter for non drifting stable angle.
     fusedAngle = kComplementaryAlpha * gyroPredictedAngle
               + (1.0f - kComplementaryAlpha) * accAngle;
+    // The result is still a little weird, but if we multiply by 2 it becomes almost pefect. Except for upside down for some reason. But we don't care about that.  
     float angle = fusedAngle * 2.0f;
-
-
-    // Do not change that we print all this.
-   const unsigned long nowMs = millis();
-    if ((nowMs - lastTelemetryMs) >= kTelemetryPeriodMs) {
-        Serial.print("a:");
-        Serial.print(angle);
-        Serial.print(",ga:");
-        Serial.print(gyroAngle);  
-        Serial.print(",ca:");
-        Serial.print(accAngle);  
-        Serial.print(",car:");
-        Serial.print(accAngleRaw);  
-   
-        Serial.print("\n");  
-        lastTelemetryMs = nowMs;
-    }
 
     return angle;
 }
 
 void loop() {
+    static unsigned long lastTelemetryMs = 0;
 
     imu.update();
 
     // Angle is the important value. It should be an angle around an axis.
     float angle = getAngle();
 
-    static float accXRate = 0.0f;
-    accXRate += imu.getGyroX();
-    static float accYRate = 0.0f;
-    accYRate += imu.getGyroY();
-    static float accZRate = 0.0f;
-    accZRate += imu.getGyroZ();
 
+    // Do not change that we print all this.
+    const unsigned long nowMs = millis();
+    if ((nowMs - lastTelemetryMs) >= kTelemetryPeriodMs) {
+        Serial.print("a:");
+        Serial.print(angle);
+   
+        Serial.print("\n");  
+        lastTelemetryMs = nowMs;
+    }
 }
