@@ -5,8 +5,6 @@
 
 /// This is a temporary project to test the MPU6050. It should be kept simple.
 
-constexpr unsigned long kTelemetryPeriodMs = 100UL;
-constexpr float kComplementaryAlpha = 0.98f;
 
 static float nearestEquivalentAngle(float referenceDeg, float candidateDeg) {
     float best = candidateDeg;
@@ -59,30 +57,48 @@ void setup() {
     Serial.println("Initialized.");
 }
 
-// Returns an angle in degrees. Up = 0, Forward = +90, Backward = -90, Down = weirdness but who cares???.
+
+
+float normalizeAngle(float angle) {
+    if (angle > 180.0f) {
+        angle -= 360.0f;
+    } else if (angle < -180.0f) {
+        angle += 360.0f;
+    }
+    return angle;
+}
+
+static float startAccAngle = 0.0f;
+float getAccAngle() {
+
+    // Acc angle (no drift, but weird)
+    const float accAngle = atan2f(imu.getAccY(), imu.getAccZ()) * 180.0f / PI;
+
+    if (startAccAngle == 0.0f) {
+        startAccAngle = accAngle;
+    }
+
+    return normalizeAngle(accAngle - startAccAngle);
+}
+
+// Returns an angle in degrees.
 float getAngle() {
-    static float gyroAngle = 0.0f;
-    static float fusedAngle = 0.0f;
     static unsigned long lastMicros = micros();
     const unsigned long nowMicros = micros();
     float dt = (nowMicros - lastMicros) * 1.0e-6f;
+    constexpr unsigned long kTelemetryPeriodMs = 100UL;
+    constexpr float alpha = 0.98f; // based towards accelerometer
+    static float fusedAngle = 0.0f;
+
     lastMicros = nowMicros;
 
-    // Gyro angle (drifts)
-    const float gyroRate = imu.getGyroX();
+    float gyroRate = imu.getGyroX();
+    fusedAngle += gyroRate * dt;
+    float accAngle = getAccAngle();
 
-    // Acc angle (no drift, but weird)
-    const float accAngleRaw = atan2f(imu.getAccY(), imu.getAccZ()) * 180.0f / PI;
-    // Magically fix acc angle weirdness (mostly)
-    const float gyroPredictedAngle = fusedAngle + gyroRate * dt;
-    float accAngle = nearestEquivalentAngle(gyroPredictedAngle, accAngleRaw);
+    fusedAngle = alpha * fusedAngle + (1.0f - alpha) * accAngle;
 
-    // Use regular complementary filter for non drifting stable angle.
-    fusedAngle = kComplementaryAlpha * gyroPredictedAngle
-              + (1.0f - kComplementaryAlpha) * accAngle;
-    // The result is still a little weird, but if we multiply by 2 it becomes almost pefect. Except for upside down for some reason. But we don't care about that.  
-    float angle = fusedAngle * 2.0f;
-
+    float angle  = normalizeAngle(fusedAngle);
 
     // Do not change that we print all this.
     static unsigned long lastTelemetryMs = 0;
@@ -90,19 +106,16 @@ float getAngle() {
     if ((nowMs - lastTelemetryMs) >= kTelemetryPeriodMs) {
         Serial.print("a:");
         Serial.print(angle);
-        Serial.print(",fa:");
+        Serial.print(",fusedAngle:");
         Serial.print(fusedAngle);
-        Serial.print(",gpa:");
-        Serial.print(gyroPredictedAngle);
-        Serial.print(",acc:");
+        Serial.print(",accAngle:");
         Serial.print(accAngle);
-        Serial.print(",acc:");
-        Serial.print(accAngle);
+        Serial.print(",sAccAngle:");
+        Serial.print(startAccAngle);
    
         Serial.print("\n");  
         lastTelemetryMs = nowMs;
     }
-
 
     return angle;
 }

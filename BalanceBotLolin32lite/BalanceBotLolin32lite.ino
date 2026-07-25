@@ -11,21 +11,21 @@
 namespace {
 
 // PID tuning values
-constexpr float kP = 0.08f;  // Proportional: stiffness, how hard the bot fights tilt
+constexpr float kP = 0.15f;  // Proportional: stiffness, how hard the bot fights tilt
 constexpr float kI = 0.0f;  // Integral: corrects steady-state lean / drift
-constexpr float kD = 0.000002f;  // Derivative: damping, reduces oscillation
+constexpr float kD = 0.001f;  // Derivative: damping, reduces oscillation
 
 constexpr float kWheelVelocityDampingGain = 0.06f;
 
 constexpr float kSupplyVoltage = 16.8f;         // 4S LiPo: full=16.8 low=14
-constexpr float kMotorVoltageLimit = 8.0f;
+constexpr float kMotorVoltageLimit = 10.0f;
 constexpr float kLeftMotorDirection =   1.0f;   // Reverse if needed
 constexpr float kRightMotorDirection =  -1.0f;  // Reverse if needed
 
 // Radio Control
 bool kEnableRcReceiver = false;
-constexpr float kRcThrottleAngleGain =  40.0f;
-constexpr float kRcSteerTorqueGain =    20.0f;
+constexpr float kRcThrottleAngleGain =  12.0f;
+constexpr float kRcSteerTorqueGain =    0.6f;
 
 constexpr bool kEnableTelemetry = true;
 constexpr unsigned long kTelemetryPeriodMs = 50UL;
@@ -79,30 +79,46 @@ static float nearestEquivalentAngle(float referenceDeg, float candidateDeg) {
     return best;
 }
 
-// Returns an angle in degrees. Up = 0, Forward = +90, Backward = -90, Down = weirdness but who cares???.
+float normalizeAngle(float angle) {
+    if (angle > 180.0f) {
+        angle -= 360.0f;
+    } else if (angle < -180.0f) {
+        angle += 360.0f;
+    }
+    return angle;
+}
+
+static float startAccAngle = 0.0f;
+float getAccAngle() {
+
+    // Acc angle (no drift, but weird)
+    const float accAngle = atan2f(imu.getAccY(), imu.getAccZ()) * 180.0f / PI;
+
+    if (startAccAngle == 0.0f) {
+        startAccAngle = accAngle;
+    }
+
+    return normalizeAngle(accAngle - startAccAngle);
+}
+
+// Returns an angle in degrees.
 float getAngle() {
-    static constexpr float kComplementaryAlpha = 0.98f;
-    static float gyroAngle = 0.0f;
-    static float fusedAngle = 0.0f;
     static unsigned long lastMicros = micros();
     const unsigned long nowMicros = micros();
     float dt = (nowMicros - lastMicros) * 1.0e-6f;
+    constexpr unsigned long kTelemetryPeriodMs = 100UL;
+    constexpr float alpha = 0.98f; // based towards accelerometer
+    static float fusedAngle = 0.0f;
+
     lastMicros = nowMicros;
 
-    // Gyro angle (drifts)
-    const float gyroRate = imu.getGyroX();
+    float gyroRate = imu.getGyroX();
+    fusedAngle += gyroRate * dt;
+    float accAngle = getAccAngle();
 
-    // Acc angle (no drift, but weird)
-    const float accAngleRaw = atan2f(imu.getAccY(), imu.getAccZ()) * 180.0f / PI;
-    // Magically fix acc angle weirdness (mostly)
-    const float gyroPredictedAngle = fusedAngle + gyroRate * dt;
-    float accAngle = nearestEquivalentAngle(gyroPredictedAngle, accAngleRaw);
+    fusedAngle = alpha * fusedAngle + (1.0f - alpha) * accAngle;
 
-    // Use regular complementary filter for non drifting stable angle.
-    fusedAngle = kComplementaryAlpha * gyroPredictedAngle
-              + (1.0f - kComplementaryAlpha) * accAngle;
-    // The result is still a little weird, but if we multiply by 2 it becomes almost pefect. Except for upside down for some reason. But we don't care about that.  
-    float angle = fusedAngle * 2.0f;
+    float angle  = normalizeAngle(fusedAngle);
 
     return angle;
 }
@@ -199,7 +215,7 @@ void setup() {
         imuStatus = imu.begin();
     }
     
-    imu.calcOffsets(true, true);
+    imu.calcOffsets(true, false);  // Calibrate gyro only. Do NOT calibrate accelerometer — it shifts the acc axes based on startup orientation, which breaks the atan2 angle formula.
 
     imu.update();
 
@@ -268,6 +284,30 @@ void loop() {
     // Integral: accumulate error over time
     errorAngleIntegral += errorAngle * dtSeconds;
 
+    if(angle < 90.0f || angle > -90.0f)
+    {
+        const float balanceTorqueTarget =
+            (-kP * errorAngle)                     // Proportional
+            - (kI * errorAngleIntegral)                     // Integral
+            - (kD * (errorAngle - lastErrorAngle) / dtSeconds);          // Derivative
+
+        lastErrorAngle = errorAngle;
+            
+        const float steerTorque = (kEnableRcReceiver ? rcSteer : 0.0f)  * kRcSteerTorqueGain;
+
+        float leftTorque = balanceTorqueTarget - steerTorque;
+        float rightTorque = balanceTorqueTarget + steerTorque;
+
+        leftMotor.move(kLeftMotorDirection * leftTorque);
+        rightMotor.move(kRightMotorDirection * rightTorque);
+    }
+    else
+    {
+        // If the bot is falling over, reset the integral term to avoid windup.
+        errorAngleIntegral = 0.0f;
+        
+    }
+
     const float balanceTorqueTarget =
         (-kP * errorAngle)                     // Proportional
         - (kI * errorAngleIntegral)                     // Integral
@@ -287,8 +327,8 @@ void loop() {
         nowMs,
         angle,
         targetAngle,
-        leftMotor.shaft_velocity,
-        rightMotor.shaft_velocity);
+        kLeftMotorDirection * leftMotor.shaft_velocity,
+        kRightMotorDirection * rightMotor.shaft_velocity);
 }
 
 #endif // BALANCE_BOT_LOLIN32LITE_INO
