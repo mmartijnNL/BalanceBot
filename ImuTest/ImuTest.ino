@@ -50,8 +50,9 @@ void setup() {
         imuStatus = imu.begin();
     }
     
-    // Calibrate start angle
-    imu.calcOffsets(true, true);
+    // Calibrate gyro only. Do NOT calibrate accelerometer — it shifts the acc axes
+    // based on startup orientation, which breaks the atan2 angle formula.
+    imu.calcOffsets(true, false);
 
     imu.update();
 
@@ -82,11 +83,31 @@ float getAngle() {
     // The result is still a little weird, but if we multiply by 2 it becomes almost pefect. Except for upside down for some reason. But we don't care about that.  
     float angle = fusedAngle * 2.0f;
 
+
+    // Do not change that we print all this.
+    static unsigned long lastTelemetryMs = 0;
+    const unsigned long nowMs = millis();
+    if ((nowMs - lastTelemetryMs) >= kTelemetryPeriodMs) {
+        Serial.print("a:");
+        Serial.print(angle);
+        Serial.print(",fa:");
+        Serial.print(fusedAngle);
+        Serial.print(",gpa:");
+        Serial.print(gyroPredictedAngle);
+        Serial.print(",acc:");
+        Serial.print(accAngle);
+        Serial.print(",acc:");
+        Serial.print(accAngle);
+   
+        Serial.print("\n");  
+        lastTelemetryMs = nowMs;
+    }
+
+
     return angle;
 }
 
 void loop() {
-    static unsigned long lastTelemetryMs = 0;
 
     imu.update();
 
@@ -94,13 +115,4 @@ void loop() {
     float angle = getAngle();
 
 
-    // Do not change that we print all this.
-    const unsigned long nowMs = millis();
-    if ((nowMs - lastTelemetryMs) >= kTelemetryPeriodMs) {
-        Serial.print("a:");
-        Serial.print(angle);
-   
-        Serial.print("\n");  
-        lastTelemetryMs = nowMs;
-    }
 }
