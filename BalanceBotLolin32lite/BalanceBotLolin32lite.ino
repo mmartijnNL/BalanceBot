@@ -12,8 +12,8 @@ namespace {
 
 // PID tuning values
 constexpr float kP = 0.15f;  // Proportional: stiffness, how hard the bot fights tilt
-constexpr float kI = 0.0f;  // Integral: corrects steady-state lean / drift
-constexpr float kD = 0.001f;  // Derivative: damping, reduces oscillation
+constexpr float kI = 0.00001f;  // Integral: corrects steady-state lean / drift
+constexpr float kD = 0.002f;  // Derivative: damping, reduces oscillation
 
 constexpr float kWheelVelocityDampingGain = 0.06f;
 
@@ -284,7 +284,7 @@ void loop() {
     // Integral: accumulate error over time
     errorAngleIntegral += errorAngle * dtSeconds;
 
-    if(angle < 90.0f || angle > -90.0f)
+    if(angle < 70.0f && angle > -70.0f)
     {
         const float balanceTorqueTarget =
             (-kP * errorAngle)                     // Proportional
@@ -306,22 +306,15 @@ void loop() {
         // If the bot is falling over, reset the integral term to avoid windup.
         errorAngleIntegral = 0.0f;
         
+        const float throttle = (kEnableRcReceiver ? rcThrottle : 0.0f) * 8.0f;  // Throttle gain for self righting
+        const float steerTorque = (kEnableRcReceiver ? rcSteer : 0.0f)  * kRcSteerTorqueGain;
+
+        float leftTorque = throttle - steerTorque;
+        float rightTorque = throttle + steerTorque;
+
+        leftMotor.move(kLeftMotorDirection * leftTorque);
+        rightMotor.move(kRightMotorDirection * rightTorque);
     }
-
-    const float balanceTorqueTarget =
-        (-kP * errorAngle)                     // Proportional
-        - (kI * errorAngleIntegral)                     // Integral
-        - (kD * (errorAngle - lastErrorAngle) / dtSeconds);          // Derivative
-
-    lastErrorAngle = errorAngle;
-        
-    const float steerTorque = (kEnableRcReceiver ? rcSteer : 0.0f)  * kRcSteerTorqueGain;
-
-    float leftTorque = balanceTorqueTarget - steerTorque;
-    float rightTorque = balanceTorqueTarget + steerTorque;
-
-    leftMotor.move(kLeftMotorDirection * leftTorque);
-    rightMotor.move(kRightMotorDirection * rightTorque);
 
     emitTelemetry(
         nowMs,
