@@ -11,20 +11,20 @@
 namespace {
 
 // PID tuning values
-constexpr float kP = 0.15f;  // Proportional: stiffness, how hard the bot fights tilt
-constexpr float kI = 0.00001f;  // Integral: corrects steady-state lean / drift
-constexpr float kD = 0.002f;  // Derivative: damping, reduces oscillation
+constexpr float kP = 0.16f;  // Proportional: stiffness, how hard the bot fights tilt
+constexpr float kI = 0.0f;  // Integral: corrects steady-state lean / drift
+constexpr float kD = 0.005f;  // Derivative: damping, reduces oscillation
 
 constexpr float kWheelVelocityDampingGain = 0.06f;
 
 constexpr float kSupplyVoltage = 16.8f;         // 4S LiPo: full=16.8 low=14
-constexpr float kMotorVoltageLimit = 10.0f;
+constexpr float kMotorVoltageLimit = 12.0f;
 constexpr float kLeftMotorDirection =   1.0f;   // Reverse if needed
 constexpr float kRightMotorDirection =  -1.0f;  // Reverse if needed
 
 // Radio Control
 bool kEnableRcReceiver = false;
-constexpr float kRcThrottleAngleGain =  12.0f;
+constexpr float kRcThrottleAngleGain =  18.0f;
 constexpr float kRcSteerTorqueGain =    0.6f;
 
 constexpr bool kEnableTelemetry = true;
@@ -107,7 +107,7 @@ float getAngle() {
     const unsigned long nowMicros = micros();
     float dt = (nowMicros - lastMicros) * 1.0e-6f;
     constexpr unsigned long kTelemetryPeriodMs = 100UL;
-    constexpr float alpha = 0.98f; // based towards accelerometer
+    constexpr float alpha = 0.99f; // based towards gyro
     static float fusedAngle = 0.0f;
 
     lastMicros = nowMicros;
@@ -284,8 +284,8 @@ void loop() {
     // Integral: accumulate error over time
     errorAngleIntegral += errorAngle * dtSeconds;
 
-    if(angle < 70.0f && angle > -70.0f)
-    {
+    if(angle < 60.0f && angle > -60.0f)
+    { 
         const float balanceTorqueTarget =
             (-kP * errorAngle)                     // Proportional
             - (kI * errorAngleIntegral)                     // Integral
@@ -306,14 +306,14 @@ void loop() {
         // If the bot is falling over, reset the integral term to avoid windup.
         errorAngleIntegral = 0.0f;
         
-        const float throttle = (kEnableRcReceiver ? rcThrottle : 0.0f) * 8.0f;  // Throttle gain for self righting
+        const float throttle = (kEnableRcReceiver ? rcThrottle : 0.0f) * 5.0f;  // Throttle gain for self righting
         const float steerTorque = (kEnableRcReceiver ? rcSteer : 0.0f)  * kRcSteerTorqueGain;
 
         float leftTorque = throttle - steerTorque;
         float rightTorque = throttle + steerTorque;
 
-        leftMotor.move(kLeftMotorDirection * leftTorque);
-        rightMotor.move(kRightMotorDirection * rightTorque);
+        leftMotor.move(-kLeftMotorDirection * leftTorque);
+        rightMotor.move(-kRightMotorDirection * rightTorque);
     }
 
     emitTelemetry(
