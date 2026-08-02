@@ -23,7 +23,7 @@ constexpr float kLeftMotorDirection =   1.0f;   // Reverse if needed
 constexpr float kRightMotorDirection =  -1.0f;  // Reverse if needed
 
 // Radio Control
-constexpr float kRcThrottleAngleGain =  18.0f;
+constexpr float kRcThrottleSpeedGain =  75.0f;   // Maps rcThrottle ±1 -> target wheel speed ±75 rad/s
 constexpr float kRcSteerTorqueGain =    0.6f;
 
 constexpr bool kEnableTelemetry = true;
@@ -163,33 +163,10 @@ float getRcChannel(volatile unsigned long& pulseUs, volatile unsigned long& last
     return static_cast<float>(static_cast<long>(clamped) - static_cast<long>(kRcPulseCenter)) / 500.0f;
 }
 
-void emitTelemetry(unsigned long nowMs,
-    float angle,
-    float targetAngle,
-    float leftWheelVelocity,
-    float rightWheelVelocity) {
-    if (!kEnableTelemetry) return;
-    if ((nowMs - lastTelemetryMs) < kTelemetryPeriodMs) return;
+float getTargetAngle(float velocity, float targetVelocity, float dtSeconds) {
 
-    char telemetryLine[256];
-    const int n = snprintf(
-        telemetryLine,
-        sizeof(telemetryLine),
-        // Keep each line compact so it fits typical UART TX buffers without blocking.
-        "angle:%.2f,target:%.2f,left:%.3f,right:%.3f\n",
-        static_cast<double>(angle),
-        static_cast<double>(targetAngle),
-        static_cast<double>(leftWheelVelocity),
-        static_cast<double>(rightWheelVelocity));
-
-    if (n > 0 && n < static_cast<int>(sizeof(telemetryLine))) {
-        // Skip rather than block: motor loop timing is more important than telemetry.
-        const int available = Serial.availableForWrite();
-        if (available <= 0) return;
-        if (available < n) return;
-        Serial.write(reinterpret_cast<const uint8_t*>(telemetryLine), static_cast<size_t>(n));
-        lastTelemetryMs = nowMs;
-    }
+    // TODO: 
+    return 0.0f;
 }
 
 }  // namespace
@@ -260,23 +237,29 @@ void loop() {
 
     imu.update();
 
-    // Angle in degrees
-    const float angle = getAngle();
-
     const unsigned long nowMs = millis();
-    const float dtSeconds = static_cast<float>(nowMs - lastLoopMs) * 0.001f;
+    float dtSeconds = static_cast<float>(nowMs - lastLoopMs) * 0.001f;
     lastLoopMs = nowMs;
 
     const float rcThrottle = getRcChannel(rcThrottlePulseUs, rcThrottleLastUpdateUs);
     const float rcSteer    = getRcChannel(rcSteerPulseUs,    rcSteerLastUpdateUs);
 
-    
-    const float targetAngle = rcThrottle * kRcThrottleAngleGain;
+    // Measured velocity and angle
+    const float velocity = 0.5f * (kLeftMotorDirection  * leftMotor.shaft_velocity + kRightMotorDirection * rightMotor.shaft_velocity);
+    const float angle = getAngle();
+    // Target velocity and angle
+    float targetVelocity = rcThrottle * kRcThrottleSpeedGain;
+    if(targetVelocity < 1.0f && targetVelocity > -1.0f) {
+        targetVelocity = 0.0f;
+    }
+    const float targetAngle = getTargetAngle(velocity, targetVelocity, dtSeconds);
+
     const float errorAngle = angle - targetAngle;
 
     // Integral: accumulate error over time
     errorAngleIntegral += errorAngle * dtSeconds;
 
+    // Only balance if the bot didn't fall over yet.
     if(angle < 60.0f && angle > -60.0f)
     { 
         const float balanceTorqueTarget =
@@ -309,12 +292,29 @@ void loop() {
         rightMotor.move(-kRightMotorDirection * rightTorque);
     }
 
-    emitTelemetry(
-        nowMs,
-        angle,
-        targetAngle,
-        kLeftMotorDirection * leftMotor.shaft_velocity,
-        kRightMotorDirection * rightMotor.shaft_velocity);
+    // Emit telemetry at a fixed period, but don't block the motor loop if the UART TX buffer is full.
+    if (!kEnableTelemetry) return;
+    if ((nowMs - lastTelemetryMs) < kTelemetryPeriodMs) return;
+
+    char telemetryLine[256];
+    const int n = snprintf(
+        telemetryLine,
+        sizeof(telemetryLine),
+        // Keep each line compact so it fits typical UART TX buffers without blocking.
+        "a:%.2f,ta:%.2f,v:%.3f,vt:%.3f\n",
+        static_cast<double>(angle),
+        static_cast<double>(targetAngle),
+        static_cast<double>(velocity),
+        static_cast<double>(targetVelocity));
+
+    if (n > 0 && n < static_cast<int>(sizeof(telemetryLine))) {
+        // Skip rather than block: motor loop timing is more important than telemetry.
+        const int available = Serial.availableForWrite();
+        if (available <= 0) return;
+        if (available < n) return;
+        Serial.write(reinterpret_cast<const uint8_t*>(telemetryLine), static_cast<size_t>(n));
+        lastTelemetryMs = nowMs;
+    }
 }
 
 #endif // BALANCE_BOT_LOLIN32LITE_INO
