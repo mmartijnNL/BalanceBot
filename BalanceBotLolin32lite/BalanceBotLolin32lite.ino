@@ -23,7 +23,6 @@ constexpr float kLeftMotorDirection =   1.0f;   // Reverse if needed
 constexpr float kRightMotorDirection =  -1.0f;  // Reverse if needed
 
 // Radio Control
-bool kEnableRcReceiver = false;
 constexpr float kRcThrottleAngleGain =  18.0f;
 constexpr float kRcSteerTorqueGain =    0.6f;
 
@@ -271,14 +270,8 @@ void loop() {
     const float rcThrottle = getRcChannel(rcThrottlePulseUs, rcThrottleLastUpdateUs);
     const float rcSteer    = getRcChannel(rcSteerPulseUs,    rcSteerLastUpdateUs);
 
-    // Auto enable RC control.
-    if(!kEnableRcReceiver && (rcThrottle > 0.3f || rcSteer > 0.3f || rcSteer < -0.3f))
-    {
-        Serial.println("Enabling RC control");
-        kEnableRcReceiver = true;
-    }
-
-    const float targetAngle = (kEnableRcReceiver ? rcThrottle : 0.0f) * kRcThrottleAngleGain;
+    
+    const float targetAngle = rcThrottle * kRcThrottleAngleGain;
     const float errorAngle = angle - targetAngle;
 
     // Integral: accumulate error over time
@@ -293,7 +286,7 @@ void loop() {
 
         lastErrorAngle = errorAngle;
             
-        const float steerTorque = (kEnableRcReceiver ? rcSteer : 0.0f)  * kRcSteerTorqueGain;
+        const float steerTorque = rcSteer * kRcSteerTorqueGain;
 
         float leftTorque = balanceTorqueTarget - steerTorque;
         float rightTorque = balanceTorqueTarget + steerTorque;
@@ -306,8 +299,8 @@ void loop() {
         // If the bot is falling over, reset the integral term to avoid windup.
         errorAngleIntegral = 0.0f;
         
-        const float throttle = (kEnableRcReceiver ? rcThrottle : 0.0f) * 5.0f;  // Throttle gain for self righting
-        const float steerTorque = (kEnableRcReceiver ? rcSteer : 0.0f)  * kRcSteerTorqueGain;
+        const float throttle = rcThrottle * 5.0f;  // Throttle gain for self righting
+        const float steerTorque = rcSteer * kRcSteerTorqueGain;
 
         float leftTorque = throttle - steerTorque;
         float rightTorque = throttle + steerTorque;
