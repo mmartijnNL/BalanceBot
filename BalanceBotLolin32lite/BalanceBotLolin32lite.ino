@@ -24,7 +24,7 @@ constexpr float kRightMotorDirection =  -1.0f;  // Reverse if needed
 
 // Radio Control
 constexpr float kRcThrottleSpeedGain =  75.0f;   // Maps rcThrottle ±1 -> target wheel speed ±75 rad/s
-constexpr float kRcSteerTorqueGain =    0.6f;
+constexpr float kRcSteerTorqueGain =    0.8f;
 
 constexpr bool kEnableTelemetry = true;
 constexpr unsigned long kTelemetryPeriodMs = 50UL;
@@ -166,7 +166,7 @@ float getRcChannel(volatile unsigned long& pulseUs, volatile unsigned long& last
 float getTargetAngle(float velocity, float targetVelocity, float dtSeconds) {
 
     // TODO: 
-    return 0.0f;
+    return targetVelocity / 60 * 10;
 }
 
 }  // namespace
