@@ -15,6 +15,16 @@ constexpr float kP = 0.16f;  // Proportional: stiffness, how hard the bot fights
 constexpr float kI = 0.0f;  // Integral: corrects steady-state lean / drift
 constexpr float kD = 0.005f;  // Derivative: damping, reduces oscillation
 
+// Outer speed loop: RC throttle commands a target wheel velocity; this loop
+// converts velocity error into the lean angle needed to accelerate toward it.
+// Inverted-pendulum physics: leaning θ makes the wheels accelerate at ~g·tan(θ),
+// so the required lean is θ = atan(a / g). Release the throttle -> target
+// velocity 0 -> target angle 0 -> the bot brakes itself to a stop (no coasting,
+// no need to hold reverse).
+constexpr float kOuterLoopVelocityGain = 4.0f;  // 1/s: velocity error -> desired acceleration
+constexpr float kMaxTargetTiltDeg = 25.0f;      // Limit commanded tilt (fall-over check trips at ±60°)
+constexpr float kGravity = 9.81f;
+
 constexpr float kWheelVelocityDampingGain = 0.06f;
 
 constexpr float kSupplyVoltage = 16.8f;         // 4S LiPo: full=16.8 low=14
@@ -163,10 +173,28 @@ float getRcChannel(volatile unsigned long& pulseUs, volatile unsigned long& last
     return static_cast<float>(static_cast<long>(clamped) - static_cast<long>(kRcPulseCenter)) / 500.0f;
 }
 
+// Outer speed loop: turns an RC throttle (expressed as a target wheel velocity)
+// into the lean angle the bot should hold. An inverted pendulum that leans by
+// angle θ accelerates its wheels at roughly g·tan(θ), so to chase a velocity
+// error we want acceleration a = kOuterLoopVelocityGain·(targetVelocity -
+// velocity), which corresponds to a lean of θ = atan(a / g).
+//
+// This is what makes throttle-release stop the bot: when the stick centers,
+// targetVelocity snaps to 0, so velocityError = -velocity. A bot still moving
+// forward then leans *backward* to brake, decelerating to a stop and returning
+// upright on its own — no coasting, no need to hold reverse.
+//
+// NOTE: the sign of the lean that produces forward motion depends on the IMU
+// axis / motor-direction convention. If the bot accelerates the *wrong* way on
+// hardware, negate kOuterLoopVelocityGain (or flip a motor direction constant).
 float getTargetAngle(float velocity, float targetVelocity, float dtSeconds) {
-
-    // TODO: 
-    return targetVelocity / 60 * 10;
+    (void)dtSeconds;  // reserved for a future velocity-integral term
+    const float velocityError = targetVelocity - velocity;
+    const float desiredAcceleration = kOuterLoopVelocityGain * velocityError;
+    // atan2(a, g) maps acceleration -> lean angle and saturates naturally.
+    const float targetAngleRad = atan2f(desiredAcceleration, kGravity);
+    const float targetAngleDeg = targetAngleRad * kRadiansToDegrees;
+    return clampAbs(targetAngleDeg, kMaxTargetTiltDeg);
 }
 
 }  // namespace

@@ -1,0 +1,23 @@
+#include "USB.h"
+#include "USBHIDKeyboard.h"
+
+USBHIDKeyboard Keyboard;
+const int buttonPin = 17; // Uses the built-in BOOT button
+const int button1Pin = 18; // Uses the built-in BOOT button
+
+void setup() {
+  pinMode(buttonPin, INPUT_PULLUP);
+  Keyboard.begin();
+  USB.begin();
+}
+
+void loop() {
+  if (digitalRead(buttonPin) == LOW || digitalRead(button1Pin) == LOW) {
+    Keyboard.press(KEY_LEFT_ALT);
+    delay(10);
+    Keyboard.press(KEY_F4);
+    delay(100);
+    Keyboard.releaseAll();
+    delay(2000); // Debounce
+  }
+}
