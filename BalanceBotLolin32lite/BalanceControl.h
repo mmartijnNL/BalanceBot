@@ -6,8 +6,8 @@
 namespace balance_control {
 
 constexpr float kWheelRadiusMeters = 0.052f;
-constexpr float kAngleP = 0.16f;   // V/degree
-constexpr float kAngleD = 0.005f;  // V/(degree/s)
+constexpr float kAngleP = 0.32f;   // V/degree
+constexpr float kAngleD = 0.01f;  // V/(degree/s)
 constexpr float kSpeedP = 1.0f;   // 1/s
 constexpr float kSpeedI = 1.0f;   // 1/s^2
 constexpr float kSpeedDeadbandRadPerSec = 0.75f;
@@ -39,21 +39,18 @@ public:
         if (speedError * speedIntegral_ < 0.0f) {
             speedIntegral_ = 0.0f;
         }
-        const float currentAngle = getTargetAngle(speedError, speedIntegral_);
         const float candidateIntegral = speedIntegral_ + speedError * dtSeconds;
         const float candidateAngle = getTargetAngle(speedError, candidateIntegral);
-        const float candidateVoltage = getVoltage(angle, candidateAngle, gyroRate);
+        const float candidateVoltage = getAnglePDVoltage(angle, candidateAngle, gyroRate);
 
-        // Do not wind up the speed loop while the body is behind its lean target.
-        const bool trackingLean = std::fabs(angle - candidateAngle)
-            <= std::fabs(angle - currentAngle);
-        if ((trackingLean && std::fabs(candidateVoltage) <= voltageLimit)
+        // Normal angle-tracking error must not disable speed regulation.
+        if (std::fabs(candidateVoltage) <= voltageLimit
             || std::fabs(candidateIntegral) < std::fabs(speedIntegral_)) {
             speedIntegral_ = candidateIntegral;
         }
 
         const float targetAngle = getTargetAngle(speedError, speedIntegral_);
-        const float voltage = getVoltage(angle, targetAngle, gyroRate);
+        const float voltage = getAnglePDVoltage(angle, targetAngle, gyroRate);
         return {targetAngle, std::fmax(-voltageLimit, std::fmin(voltage, voltageLimit))};
     }
 
@@ -69,7 +66,7 @@ private:
         return -std::atan2(acceleration, kGravity) * kRadiansToDegrees;
     }
 
-    static float getVoltage(float angle, float targetAngle, float gyroRate) {
+    static float getAnglePDVoltage(float angle, float targetAngle, float gyroRate) {
         return -kAngleP * (angle - targetAngle) - kAngleD * gyroRate;
     }
 

@@ -19,8 +19,11 @@ Balance control
   The speed integral resets on throttle release, reversal and falls, so stored
   load correction does not delay braking or carry into recovery.
 - Stored speed correction also clears when it opposes the current speed error,
-  so it cannot keep demanding acceleration after overspeed. It only builds while
-  the body is tracking the lean demand and motor voltage headroom is available.
+  so it cannot keep demanding acceleration after overspeed. Persistent speed error
+  builds correction even while the body is catching up with the requested lean.
+  Anti-windup uses motor voltage headroom, not normal angle-tracking error.
+- The angle loop does not accumulate torque bias: after a disturbance, zero
+  angle error and zero gyro rate produce zero balance voltage.
 - The lean sign matches the negative-angle-feedback balance loop. At neutral,
   the target opposes measured travel; do not flip motor directions to tune speed control.
 - Inner-loop damping uses the X-axis gyro rate, not changes in the lean target,

@@ -43,12 +43,19 @@ int main() {
     assert(overspeedForward.update(0, 0, -fullSpeed * 1.05f, -fullSpeed, 0.001f, 12).targetAngle < 0);
     assert(overspeedReverse.update(0, 0, fullSpeed * 1.05f, fullSpeed, 0.001f, 12).targetAngle > 0);
 
-    Controller notTracking;
-    const Output initialLean = notTracking.update(0, 0, 0, -fullSpeed, 0, 12);
-    for (int i = 0; i < 1000; ++i) {
-        const Output waiting = notTracking.update(0, 0, 0, -fullSpeed, 0.01f, 12);
-        checkNear(waiting.targetAngle, initialLean.targetAngle);
+    Controller pulse;
+    for (int i = 0; i < 50; ++i) {
+        pulse.update(0, 0, -fullSpeed / 2, -fullSpeed, 0.01f, 12);
     }
+    const Output firstBrake = pulse.update(0, 0, -fullSpeed / 2, 0, 0.01f, 12);
+    assert(firstBrake.targetAngle < 0);
+    Output continuedBrake = firstBrake;
+    for (int i = 0; i < 20; ++i) {
+        continuedBrake = pulse.update(0, 0, -fullSpeed / 2, 0, 0.01f, 12);
+    }
+    // Ongoing motion must strengthen braking even if the body has not reached the lean.
+    assert(continuedBrake.targetAngle < firstBrake.targetAngle - 0.5f);
+    assert(continuedBrake.voltage < firstBrake.voltage);
 
     Controller pushed;
     const float pushSpeed = 1.0f / balance_control::kWheelRadiusMeters;
@@ -95,5 +102,12 @@ int main() {
     checkNear(balance.update(0, 10, 0, 0, 0, 12).voltage, -10 * balance_control::kAngleD);
     checkNear(balance.update(0, 0, 0.5f, 0, 0.01f, 12).targetAngle, 0);
 
-    std::puts("PASS: loaded overspeed braking, lean-tracking anti-windup, neutral push response, load correction, release/reversal, voltage limits and gyro damping.");
+    Controller angleTracking;
+    for (int i = 0; i < 200; ++i) {
+        angleTracking.update(2, 0, 0, 0, 0.01f, 12);
+    }
+    // Recovering upright must not leave stored angle-error torque driving a rebound.
+    checkNear(angleTracking.update(0, 0, 0, 0, 0, 12).voltage, 0);
+
+    std::puts("PASS: no retained angle-error torque, loaded overspeed braking, neutral push response, speed anti-windup and voltage limits.");
 }
