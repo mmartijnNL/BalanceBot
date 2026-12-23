@@ -1,0 +1,99 @@
+#include "../BalanceBotLolin32lite/BalanceControl.h"
+#include <cassert>
+#include <cstdio>
+
+using balance_control::Controller;
+using balance_control::Output;
+
+void checkNear(float actual, float expected) {
+    assert(std::fabs(actual - expected) < 0.0001f);
+}
+
+int main() {
+    const float fullSpeed = 2.0f / balance_control::kWheelRadiusMeters;
+    Controller forward;
+    const Output start = forward.update(0, 0, 0, -fullSpeed, 0, 12);
+    const Output halfway = forward.update(0, 0, -fullSpeed / 2, -fullSpeed, 0, 12);
+    assert(start.targetAngle > halfway.targetAngle && halfway.targetAngle > 0);
+    checkNear(forward.update(0, 0, -fullSpeed, -fullSpeed, 0, 12).targetAngle, 0);
+    assert(forward.update(0, 0, -fullSpeed * 1.2f, -fullSpeed, 0, 12).targetAngle < 0);
+
+    Controller reverse;
+    const Output reverseStart = reverse.update(0, 0, 0, fullSpeed, 0, 12);
+    checkNear(reverseStart.targetAngle, -start.targetAngle);
+    checkNear(reverseStart.voltage, -start.voltage);
+
+    // Sustained underspeed must build a correction, symmetrically in both directions.
+    float loadAngle = halfway.targetAngle;
+    for (int i = 0; i < 200; ++i) {
+        const Output tracking = forward.update(
+            loadAngle + 0.5f, 0, -fullSpeed / 2, -fullSpeed, 0.01f, 12);
+        reverse.update(-loadAngle - 0.5f, 0, fullSpeed / 2, fullSpeed, 0.01f, 12);
+        loadAngle = tracking.targetAngle;
+    }
+    const Output increasedEffort = forward.update(0, 0, -fullSpeed / 2, -fullSpeed, 0, 12);
+    assert(std::fabs(increasedEffort.voltage) > std::fabs(halfway.voltage));
+    const Output loaded = forward.update(0, 0, -fullSpeed, -fullSpeed, 0, 12);
+    const Output reverseLoaded = reverse.update(0, 0, fullSpeed, fullSpeed, 0, 12);
+    assert(loaded.targetAngle > 0);
+    checkNear(reverseLoaded.targetAngle, -loaded.targetAngle);
+
+    Controller overspeedForward = forward;
+    Controller overspeedReverse = reverse;
+    assert(overspeedForward.update(0, 0, -fullSpeed * 1.05f, -fullSpeed, 0.001f, 12).targetAngle < 0);
+    assert(overspeedReverse.update(0, 0, fullSpeed * 1.05f, fullSpeed, 0.001f, 12).targetAngle > 0);
+
+    Controller notTracking;
+    const Output initialLean = notTracking.update(0, 0, 0, -fullSpeed, 0, 12);
+    for (int i = 0; i < 1000; ++i) {
+        const Output waiting = notTracking.update(0, 0, 0, -fullSpeed, 0.01f, 12);
+        checkNear(waiting.targetAngle, initialLean.targetAngle);
+    }
+
+    Controller pushed;
+    const float pushSpeed = 1.0f / balance_control::kWheelRadiusMeters;
+    float pushAngle = pushed.update(0, 0, pushSpeed, 0, 0, 12).targetAngle;
+    assert(pushAngle > 0);
+    for (int i = 0; i < 200; ++i) {
+        pushAngle = pushed.update(pushAngle + 0.5f, 0, pushSpeed, 0, 0.01f, 12).targetAngle;
+    }
+    // Still at neutral: correction from the first push must not propel a rebound.
+    assert(pushed.update(0, 0, -pushSpeed * 0.1f, 0, 0.001f, 12).targetAngle < 0);
+
+    // A release/reversal must not inherit the previous load correction.
+    Controller fresh;
+    const Output release = forward.update(0, 0, -fullSpeed / 2, 0, 0.001f, 12);
+    const Output freshRelease = fresh.update(0, 0, -fullSpeed / 2, 0, 0.001f, 12);
+    assert(release.targetAngle < 0);
+    checkNear(release.targetAngle, freshRelease.targetAngle);
+    Controller freshReverse;
+    checkNear(reverse.update(0, 0, fullSpeed / 2, -fullSpeed, 0.001f, 12).targetAngle,
+              freshReverse.update(0, 0, fullSpeed / 2, -fullSpeed, 0.001f, 12).targetAngle);
+
+    Controller saturated;
+    for (int i = 0; i < 1000; ++i) {
+        const Output output = saturated.update(0, 0, 0, fullSpeed * 100, 0.01f, 11.2f);
+        checkNear(output.voltage, -11.2f);
+        assert(std::fabs(output.voltage - 0.8f) <= 12);
+        assert(std::fabs(output.voltage + 0.8f) <= 12);
+        assert(output.targetAngle < -60);  // Voltage saturation is not a tilt cap.
+    }
+    checkNear(saturated.update(0, 0, fullSpeed * 100, fullSpeed * 100, 0, 12).targetAngle, 0);
+
+    Controller unwind;
+    unwind.update(-start.targetAngle - 5, 0, 0, fullSpeed, 0.1f, 12);
+    const Output biased = unwind.update(0, 0, fullSpeed, fullSpeed, 0, 12);
+    const Output unwound = unwind.update(59, 0, fullSpeed * 1.5f, fullSpeed, 0.1f, 1);
+    assert(std::fabs(unwound.voltage) <= 1);
+    const Output remainingBias = unwind.update(0, 0, fullSpeed, fullSpeed, 0, 12);
+    assert(std::fabs(remainingBias.targetAngle) < std::fabs(biased.targetAngle));
+    unwind.reset();
+    checkNear(unwind.update(0, 0, fullSpeed, fullSpeed, 0, 12).targetAngle, 0);
+
+    Controller balance;
+    checkNear(balance.update(5, 0, 0, 0, 0, 12).voltage, -5 * balance_control::kAngleP);
+    checkNear(balance.update(0, 10, 0, 0, 0, 12).voltage, -10 * balance_control::kAngleD);
+    checkNear(balance.update(0, 0, 0.5f, 0, 0.01f, 12).targetAngle, 0);
+
+    std::puts("PASS: loaded overspeed braking, lean-tracking anti-windup, neutral push response, load correction, release/reversal, voltage limits and gyro damping.");
+}

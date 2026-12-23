@@ -7,25 +7,12 @@
 #include <Wire.h>
 #include <cmath>
 #include <cstdio>
+#include "BalanceControl.h"
 
 namespace {
 
-// PID tuning values
-constexpr float kP = 0.16f;  // Proportional: stiffness, how hard the bot fights tilt
-constexpr float kI = 0.0f;  // Integral: corrects steady-state lean / drift
-constexpr float kD = 0.005f;  // Derivative: damping, reduces oscillation
-
-// Outer speed loop: RC throttle commands a target wheel velocity; this loop
-// converts velocity error into the lean angle needed to accelerate toward it.
-// Inverted-pendulum physics: leaning θ makes the wheels accelerate at ~g·tan(θ),
-// so the required lean is θ = atan(a / g). Release the throttle -> target
-// velocity 0 -> target angle 0 -> the bot brakes itself to a stop (no coasting,
-// no need to hold reverse).
-constexpr float kOuterLoopVelocityGain = 4.0f;  // 1/s: velocity error -> desired acceleration
-constexpr float kMaxTargetTiltDeg = 25.0f;      // Limit commanded tilt (fall-over check trips at ±60°)
-constexpr float kGravity = 9.81f;
-
-constexpr float kWheelVelocityDampingGain = 0.06f;
+constexpr float kWheelRadiusMeters = balance_control::kWheelRadiusMeters;
+constexpr float kVelocityFilterTimeConstantSec = 0.08f;
 
 constexpr float kSupplyVoltage = 16.8f;         // 4S LiPo: full=16.8 low=14
 constexpr float kMotorVoltageLimit = 12.0f;
@@ -33,8 +20,10 @@ constexpr float kLeftMotorDirection =   1.0f;   // Reverse if needed
 constexpr float kRightMotorDirection =  -1.0f;  // Reverse if needed
 
 // Radio Control
-constexpr float kRcThrottleSpeedGain =  75.0f;   // Maps rcThrottle ±1 -> target wheel speed ±75 rad/s
-constexpr float kRcSteerTorqueGain =    0.8f;
+constexpr float kRcMaxTravelSpeedMetersPerSec = 2.0f;
+constexpr float kRcThrottleSpeedGain = -kRcMaxTravelSpeedMetersPerSec / kWheelRadiusMeters;
+constexpr float kRcSteerVoltageGain = 0.8f;
+constexpr float kSelfRightingVoltageGain = 5.0f;
 
 constexpr bool kEnableTelemetry = true;
 constexpr unsigned long kTelemetryPeriodMs = 50UL;
@@ -55,16 +44,9 @@ BLDCDriver3PWM leftDriver = BLDCDriver3PWM(23, 18, 5, 17);
 BLDCMotor rightMotor = BLDCMotor(7);    // 7 pole pairs
 BLDCDriver3PWM rightDriver = BLDCDriver3PWM(25, 26, 27, 14);
 
-float errorAngleIntegral = 0.0f;
-float lastErrorAngle = 0.0f;
+balance_control::Controller balanceController;
 unsigned long lastTelemetryMs = 0UL;
-unsigned long lastLoopMs = 0UL;
-
-float clampAbs(float value, float limit) {
-    if (value > limit) return limit;
-    if (value < -limit) return -limit;
-    return value;
-}
+unsigned long lastLoopUs = 0UL;
 
 static float nearestEquivalentAngle(float referenceDeg, float candidateDeg) {
     float best = candidateDeg;
@@ -173,30 +155,6 @@ float getRcChannel(volatile unsigned long& pulseUs, volatile unsigned long& last
     return static_cast<float>(static_cast<long>(clamped) - static_cast<long>(kRcPulseCenter)) / 500.0f;
 }
 
-// Outer speed loop: turns an RC throttle (expressed as a target wheel velocity)
-// into the lean angle the bot should hold. An inverted pendulum that leans by
-// angle θ accelerates its wheels at roughly g·tan(θ), so to chase a velocity
-// error we want acceleration a = kOuterLoopVelocityGain·(targetVelocity -
-// velocity), which corresponds to a lean of θ = atan(a / g).
-//
-// This is what makes throttle-release stop the bot: when the stick centers,
-// targetVelocity snaps to 0, so velocityError = -velocity. A bot still moving
-// forward then leans *backward* to brake, decelerating to a stop and returning
-// upright on its own — no coasting, no need to hold reverse.
-//
-// NOTE: the sign of the lean that produces forward motion depends on the IMU
-// axis / motor-direction convention. If the bot accelerates the *wrong* way on
-// hardware, negate kOuterLoopVelocityGain (or flip a motor direction constant).
-float getTargetAngle(float velocity, float targetVelocity, float dtSeconds) {
-    (void)dtSeconds;  // reserved for a future velocity-integral term
-    const float velocityError = targetVelocity - velocity;
-    const float desiredAcceleration = kOuterLoopVelocityGain * velocityError;
-    // atan2(a, g) maps acceleration -> lean angle and saturates naturally.
-    const float targetAngleRad = atan2f(desiredAcceleration, kGravity);
-    const float targetAngleDeg = targetAngleRad * kRadiansToDegrees;
-    return clampAbs(targetAngleDeg, kMaxTargetTiltDeg);
-}
-
 }  // namespace
 
 void setup() {
@@ -239,6 +197,8 @@ void setup() {
 
     leftMotor.controller = MotionControlType::torque;
     rightMotor.controller = MotionControlType::torque;
+    leftMotor.torque_controller = rightMotor.torque_controller = TorqueControlType::voltage;
+    leftMotor.LPF_velocity.Tf = rightMotor.LPF_velocity.Tf = 0.01f;
 
     leftMotor.voltage_limit = kMotorVoltageLimit;
     rightMotor.voltage_limit = kMotorVoltageLimit;
@@ -254,7 +214,7 @@ void setup() {
     // Init loop timing
     const unsigned long nowMs = millis();
     lastTelemetryMs = nowMs;
-    lastLoopMs = nowMs;
+    lastLoopUs = micros();
 
     Serial.println("Init done.");
 }
@@ -266,58 +226,53 @@ void loop() {
     imu.update();
 
     const unsigned long nowMs = millis();
-    float dtSeconds = static_cast<float>(nowMs - lastLoopMs) * 0.001f;
-    lastLoopMs = nowMs;
+    const unsigned long nowUs = micros();
+    const float dtSeconds = static_cast<float>(nowUs - lastLoopUs) * 1.0e-6f;
+    lastLoopUs = nowUs;
 
     const float rcThrottle = getRcChannel(rcThrottlePulseUs, rcThrottleLastUpdateUs);
     const float rcSteer    = getRcChannel(rcSteerPulseUs,    rcSteerLastUpdateUs);
 
     // Measured velocity and angle
-    const float velocity = 0.5f * (kLeftMotorDirection  * leftMotor.shaft_velocity + kRightMotorDirection * rightMotor.shaft_velocity);
+    const float rawVelocity = 0.5f * (kLeftMotorDirection  * leftMotor.shaft_velocity + kRightMotorDirection * rightMotor.shaft_velocity);
+    static float filteredVelocity = 0.0f;
+    static bool velocityInitialized = false;
+    if (!velocityInitialized) {
+        filteredVelocity = rawVelocity;
+        velocityInitialized = true;
+    } else if (dtSeconds > 0.0f) {
+        const float alpha = expf(-dtSeconds / kVelocityFilterTimeConstantSec);
+        filteredVelocity = alpha * filteredVelocity
+                         + (1.0f - alpha) * rawVelocity;
+    }
+    const float velocity = filteredVelocity;
     const float angle = getAngle();
     // Target velocity and angle
     float targetVelocity = rcThrottle * kRcThrottleSpeedGain;
     if(targetVelocity < 1.0f && targetVelocity > -1.0f) {
         targetVelocity = 0.0f;
     }
-    const float targetAngle = getTargetAngle(velocity, targetVelocity, dtSeconds);
-
-    const float errorAngle = angle - targetAngle;
-
-    // Integral: accumulate error over time
-    errorAngleIntegral += errorAngle * dtSeconds;
-
+    float targetAngle = 0.0f;
+    const float steerVoltage = rcSteer * kRcSteerVoltageGain;
     // Only balance if the bot didn't fall over yet.
     if(angle < 60.0f && angle > -60.0f)
     { 
-        const float balanceTorqueTarget =
-            (-kP * errorAngle)                     // Proportional
-            - (kI * errorAngleIntegral)                     // Integral
-            - (kD * (errorAngle - lastErrorAngle) / dtSeconds);          // Derivative
+        const balance_control::Output balance = balanceController.update(
+            angle, imu.getGyroX(), velocity, targetVelocity, dtSeconds,
+            kMotorVoltageLimit - fabsf(steerVoltage));
+        targetAngle = balance.targetAngle;
 
-        lastErrorAngle = errorAngle;
-            
-        const float steerTorque = rcSteer * kRcSteerTorqueGain;
-
-        float leftTorque = balanceTorqueTarget - steerTorque;
-        float rightTorque = balanceTorqueTarget + steerTorque;
-
-        leftMotor.move(kLeftMotorDirection * leftTorque);
-        rightMotor.move(kRightMotorDirection * rightTorque);
+        leftMotor.move(kLeftMotorDirection * (balance.voltage - steerVoltage));
+        rightMotor.move(kRightMotorDirection * (balance.voltage + steerVoltage));
     }
     else
     {
-        // If the bot is falling over, reset the integral term to avoid windup.
-        errorAngleIntegral = 0.0f;
+        balanceController.reset();
         
-        const float throttle = rcThrottle * 5.0f;  // Throttle gain for self righting
-        const float steerTorque = rcSteer * kRcSteerTorqueGain;
+        const float throttle = rcThrottle * kSelfRightingVoltageGain;
 
-        float leftTorque = throttle - steerTorque;
-        float rightTorque = throttle + steerTorque;
-
-        leftMotor.move(-kLeftMotorDirection * leftTorque);
-        rightMotor.move(-kRightMotorDirection * rightTorque);
+        leftMotor.move(-kLeftMotorDirection * (throttle - steerVoltage));
+        rightMotor.move(-kRightMotorDirection * (throttle + steerVoltage));
     }
 
     // Emit telemetry at a fixed period, but don't block the motor loop if the UART TX buffer is full.
