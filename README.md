@@ -5,8 +5,9 @@ This project now targets a direct motor-control architecture using the `SimpleFO
 - Two 3PWM BLDC drivers are controlled directly from the LOLIN32LITE
 
 Balance control
-- Throttle commands a travel speed up to 2 m/s, converted to wheel rad/s using
-  the 52 mm wheel radius. Forward stick maps to negative signed wheel speed.
+- Throttle commands a travel speed up to certain m/s, converted to wheel rad/s using
+  the certain mm wheel radius. Forward stick maps to negative signed wheel speed.
+- Full-stick steering mixes opposite 0.88 V offsets into the two motor commands.
 - The outer speed PI compares that target with encoder-measured speed and
   computes a lean target. Its integral corrects sustained speed error from load
   or balance bias; at the target speed it retains the lean needed for that load.
@@ -30,7 +31,7 @@ Balance control
   to avoid derivative kicks when throttle changes.
 - Controller gains and state live in
   [BalanceControl.h](BalanceBotLolin32lite/BalanceControl.h). Gains require hardware
-  tuning; a 2 m/s command is not a guarantee of achievable speed or carpet traction.
+  tuning; a 3 m/s command is not a guarantee of achievable speed or carpet traction.
 - Fallen/self-righting throttle and steering also use voltage commands.
 
 Controller regression tests (host C++ compiler, no robot required):

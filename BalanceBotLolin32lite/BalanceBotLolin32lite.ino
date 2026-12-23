@@ -20,10 +20,10 @@ constexpr float kLeftMotorDirection =   1.0f;   // Reverse if needed
 constexpr float kRightMotorDirection =  -1.0f;  // Reverse if needed
 
 // Radio Control
-constexpr float kRcMaxTravelSpeedMetersPerSec = 2.0f;
+constexpr float kRcMaxTravelSpeedMetersPerSec = 2.2f;
 constexpr float kRcThrottleSpeedGain = -kRcMaxTravelSpeedMetersPerSec / kWheelRadiusMeters;
-constexpr float kRcSteerVoltageGain = 0.8f;
-constexpr float kSelfRightingVoltageGain = 5.0f;
+constexpr float kRcSteerVoltageGain = 0.88f;
+constexpr float kSelfRightingVoltageGain = 4.0f;
 
 constexpr bool kEnableTelemetry = true;
 constexpr unsigned long kTelemetryPeriodMs = 50UL;
