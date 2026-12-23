@@ -8,8 +8,8 @@ namespace balance_control {
 constexpr float kWheelRadiusMeters = 0.052f;
 constexpr float kAngleP = 0.32f;   // V/degree
 constexpr float kAngleD = 0.01f;  // V/(degree/s)
-constexpr float kSpeedP = 1.0f;   // 1/s
-constexpr float kSpeedI = 1.0f;   // 1/s^2
+constexpr float kSpeedP = 2.0f;   // 1/s
+constexpr float kSpeedI = 0.2f;   // 1/s^2
 constexpr float kSpeedDeadbandRadPerSec = 0.75f;
 constexpr float kGravity = 9.81f;
 constexpr float kRadiansToDegrees = 57.29577951308232f;
@@ -23,22 +23,11 @@ class Controller {
 public:
     Output update(float angle, float gyroRate, float wheelVelocity,
                   float targetWheelVelocity, float dtSeconds, float voltageLimit) {
-        // Discard the old load bias when the operator requests braking or reversal.
-        if ((targetWheelVelocity == 0.0f && previousTarget_ != 0.0f)
-            || targetWheelVelocity * previousTarget_ < 0.0f) {
-            speedIntegral_ = 0.0f;
-        }
-        previousTarget_ = targetWheelVelocity;
-
         float error = targetWheelVelocity - wheelVelocity;
         if (std::fabs(error) < kSpeedDeadbandRadPerSec) {
             error = 0.0f;
         }
         const float speedError = error * kWheelRadiusMeters;
-        // Old load correction must not override a newly reversed speed error.
-        if (speedError * speedIntegral_ < 0.0f) {
-            speedIntegral_ = 0.0f;
-        }
         const float candidateIntegral = speedIntegral_ + speedError * dtSeconds;
         const float candidateAngle = getTargetAngle(speedError, candidateIntegral);
         const float candidateVoltage = getAnglePDVoltage(angle, candidateAngle, gyroRate);
@@ -56,7 +45,6 @@ public:
 
     void reset() {
         speedIntegral_ = 0.0f;
-        previousTarget_ = 0.0f;
     }
 
 private:
@@ -71,7 +59,6 @@ private:
     }
 
     float speedIntegral_ = 0.0f;
-    float previousTarget_ = 0.0f;
 };
 
 }  // namespace balance_control

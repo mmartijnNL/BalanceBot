@@ -255,7 +255,7 @@ void loop() {
     float targetAngle = 0.0f;
     const float steerVoltage = rcSteer * kRcSteerVoltageGain;
     // Only balance if the bot didn't fall over yet.
-    if(angle < 60.0f && angle > -60.0f)
+    if(angle < 70.0f && angle > -70.0f)
     { 
         const balance_control::Output balance = balanceController.update(
             angle, imu.getGyroX(), velocity, targetVelocity, dtSeconds,

@@ -36,46 +36,78 @@ int main() {
     const Output loaded = forward.update(0, 0, -fullSpeed, -fullSpeed, 0, 12);
     const Output reverseLoaded = reverse.update(0, 0, fullSpeed, fullSpeed, 0, 12);
     assert(loaded.targetAngle > 0);
+    assert(loaded.targetAngle < 3.0f);
     checkNear(reverseLoaded.targetAngle, -loaded.targetAngle);
+
+    const float directions[] = {-1.0f, 1.0f};
+    for (float direction : directions) {
+        Controller lowThrottle;
+        const float target = direction * 0.6f / balance_control::kWheelRadiusMeters;
+        for (int i = 0; i < 100; ++i) {
+            lowThrottle.update(0, 0, 0, target, 0.01f, 12);
+        }
+        const Output atTarget = lowThrottle.update(0, 0, target, target, 0, 12);
+        const float justAboveTarget = target
+            + direction * 2 * balance_control::kSpeedDeadbandRadPerSec;
+        const Output crossing = lowThrottle.update(0, 0, justAboveTarget, target, 0.001f, 12);
+        // P may now request braking, but the learned load correction must survive.
+        assert(std::fabs(crossing.targetAngle - atTarget.targetAngle) < 1.0f);
+        const Output retainedLoad = lowThrottle.update(0, 0, target, target, 0, 12);
+        assert(std::fabs(retainedLoad.targetAngle - atTarget.targetAngle) < 0.01f);
+    }
 
     Controller overspeedForward = forward;
     Controller overspeedReverse = reverse;
-    assert(overspeedForward.update(0, 0, -fullSpeed * 1.05f, -fullSpeed, 0.001f, 12).targetAngle < 0);
-    assert(overspeedReverse.update(0, 0, fullSpeed * 1.05f, fullSpeed, 0.001f, 12).targetAngle > 0);
+    assert(overspeedForward.update(0, 0, -fullSpeed * 1.05f, -fullSpeed, 0.001f, 12).targetAngle
+           < loaded.targetAngle);
+    assert(overspeedReverse.update(0, 0, fullSpeed * 1.05f, fullSpeed, 0.001f, 12).targetAngle
+           > reverseLoaded.targetAngle);
+    Output forwardBrake = loaded;
+    Output reverseBrake = reverseLoaded;
+    for (int i = 0; i < 400; ++i) {
+        forwardBrake = overspeedForward.update(0, 0, -fullSpeed * 1.5f, -fullSpeed, 0.01f, 12);
+        reverseBrake = overspeedReverse.update(0, 0, fullSpeed * 1.5f, fullSpeed, 0.01f, 12);
+    }
+    assert(forwardBrake.targetAngle < 0);
+    assert(reverseBrake.targetAngle > 0);
 
     Controller pulse;
     for (int i = 0; i < 50; ++i) {
         pulse.update(0, 0, -fullSpeed / 2, -fullSpeed, 0.01f, 12);
     }
     const Output firstBrake = pulse.update(0, 0, -fullSpeed / 2, 0, 0.01f, 12);
-    assert(firstBrake.targetAngle < 0);
+    assert(firstBrake.targetAngle < -10.0f);
     Output continuedBrake = firstBrake;
     for (int i = 0; i < 20; ++i) {
         continuedBrake = pulse.update(0, 0, -fullSpeed / 2, 0, 0.01f, 12);
     }
     // Ongoing motion must strengthen braking even if the body has not reached the lean.
-    assert(continuedBrake.targetAngle < firstBrake.targetAngle - 0.5f);
+    assert(continuedBrake.targetAngle < firstBrake.targetAngle);
     assert(continuedBrake.voltage < firstBrake.voltage);
 
     Controller pushed;
     const float pushSpeed = 1.0f / balance_control::kWheelRadiusMeters;
-    float pushAngle = pushed.update(0, 0, pushSpeed, 0, 0, 12).targetAngle;
-    assert(pushAngle > 0);
-    for (int i = 0; i < 200; ++i) {
-        pushAngle = pushed.update(pushAngle + 0.5f, 0, pushSpeed, 0, 0.01f, 12).targetAngle;
-    }
-    // Still at neutral: correction from the first push must not propel a rebound.
-    assert(pushed.update(0, 0, -pushSpeed * 0.1f, 0, 0.001f, 12).targetAngle < 0);
+    const Output pushBrake = pushed.update(0, 0, pushSpeed, 0, 0, 12);
+    assert(pushBrake.targetAngle > 0);
+    Controller oppositePush;
+    checkNear(oppositePush.update(0, 0, -pushSpeed, 0, 0, 12).targetAngle, -pushBrake.targetAngle);
 
-    // A release/reversal must not inherit the previous load correction.
-    Controller fresh;
-    const Output release = forward.update(0, 0, -fullSpeed / 2, 0, 0.001f, 12);
-    const Output freshRelease = fresh.update(0, 0, -fullSpeed / 2, 0, 0.001f, 12);
+    Controller changingTarget;
+    for (int i = 0; i < 50; ++i) {
+        changingTarget.update(0, 0, -fullSpeed / 2, -fullSpeed, 0.01f, 12);
+    }
+    // A new target changes the demand, but must not silently erase the load estimate.
+    Controller released = changingTarget;
+    Controller freshRelease;
+    const Output release = released.update(0, 0, -fullSpeed / 2, 0, 0, 12);
+    const Output coldRelease = freshRelease.update(0, 0, -fullSpeed / 2, 0, 0, 12);
     assert(release.targetAngle < 0);
-    checkNear(release.targetAngle, freshRelease.targetAngle);
+    assert(release.targetAngle > coldRelease.targetAngle);
     Controller freshReverse;
-    checkNear(reverse.update(0, 0, fullSpeed / 2, -fullSpeed, 0.001f, 12).targetAngle,
-              freshReverse.update(0, 0, fullSpeed / 2, -fullSpeed, 0.001f, 12).targetAngle);
+    const Output reversal = changingTarget.update(0, 0, -fullSpeed / 2, fullSpeed, 0, 12);
+    const Output coldReverse = freshReverse.update(0, 0, -fullSpeed / 2, fullSpeed, 0, 12);
+    assert(reversal.targetAngle < release.targetAngle);
+    assert(reversal.targetAngle > coldReverse.targetAngle);
 
     Controller saturated;
     for (int i = 0; i < 1000; ++i) {
@@ -109,5 +141,5 @@ int main() {
     // Recovering upright must not leave stored angle-error torque driving a rebound.
     checkNear(angleTracking.update(0, 0, 0, 0, 0, 12).voltage, 0);
 
-    std::puts("PASS: no retained angle-error torque, loaded overspeed braking, neutral push response, speed anti-windup and voltage limits.");
+    std::puts("PASS: load continuity, continuous target changes, overspeed correction, neutral push response, anti-windup and voltage limits.");
 }

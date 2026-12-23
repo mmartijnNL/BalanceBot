@@ -11,27 +11,31 @@ Balance control
 - The outer speed PI compares that target with encoder-measured speed and
   computes a lean target. Its integral corrects sustained speed error from load
   or balance bias; at the target speed it retains the lean needed for that load.
+- Proportional speed correction is prioritized over slower integral load trim,
+  with gyro damping supporting the faster response. This reduces stored lean
+  opposing a new speed target without introducing command-specific reset logic.
 - The inner angle PD outputs motor voltage directly, using SimpleFOC
   `MotionControlType::torque` with `TorqueControlType::voltage`. There is no motor
   velocity PID between the balance loop and the wheels. Without current sensing,
   this is voltage-based torque control, not regulated current or measured torque.
 - There is no tilt cap or target-angle slew limit. Motor output remains limited
   to 12 V. Speed-integrator anti-windup includes steering's voltage headroom.
-  The speed integral resets on throttle release, reversal and falls, so stored
-  load correction does not delay braking or carry into recovery.
-- Stored speed correction also clears when it opposes the current speed error,
-  so it cannot keep demanding acceleration after overspeed. Persistent speed error
-  builds correction even while the body is catching up with the requested lean.
-  Anti-windup uses motor voltage headroom, not normal angle-tracking error.
+- The same signed speed error drives the PI loop for every target, including
+  zero and reverse. There are no separate braking/reversing modes or resets when
+  speed crosses the target. Load correction unwinds continuously, rather than
+  disappearing when the wheels overcome friction. The integral resets on falls.
+- Persistent speed error builds correction even while the body is catching up
+  with the requested lean. Anti-windup uses motor voltage headroom, not normal
+  angle-tracking error.
 - The angle loop does not accumulate torque bias: after a disturbance, zero
   angle error and zero gyro rate produce zero balance voltage.
-- The lean sign matches the negative-angle-feedback balance loop. At neutral,
-  the target opposes measured travel; do not flip motor directions to tune speed control.
+- The lean sign matches the negative-angle-feedback balance loop; do not flip
+  motor directions to tune speed control.
 - Inner-loop damping uses the X-axis gyro rate, not changes in the lean target,
   to avoid derivative kicks when throttle changes.
 - Controller gains and state live in
   [BalanceControl.h](BalanceBotLolin32lite/BalanceControl.h). Gains require hardware
-  tuning; a 3 m/s command is not a guarantee of achievable speed or carpet traction.
+  tuning; commanded speed is not a guarantee of achievable speed or carpet traction.
 - Fallen/self-righting throttle and steering also use voltage commands.
 
 Controller regression tests (host C++ compiler, no robot required):
